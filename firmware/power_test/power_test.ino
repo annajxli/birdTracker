@@ -49,6 +49,8 @@ const int PIN_SD_MISO = 8;    // D9
 const int PIN_SD_MOSI = 9;    // D10
 const int PIN_SD_CS = 4;      // D3
 const int PIN_LOG_TX = 43;    // D6
+const int PIN_LED = 21;       // user LED, lit when low
+#define PIN_LED_ACTIVE
 #elif defined(BOARD_FIREBEETLE)
 const int PIN_BCLK = 26;      // D3, mic SCK
 const int PIN_WS = 25;        // D2, mic WS
@@ -70,6 +72,18 @@ bool statesRunning = false;  // the power states use the marker pins for their o
 
 void mark(int pin, int level) {
   if (!statesRunning) digitalWrite(pin, level);
+}
+
+// Blinks the XIAO's LED every 2 s while audio reaches the receiver; dark otherwise. Off during the
+// power states, so it doesn't add to S9.
+void heartbeat(bool sending) {
+#ifdef PIN_LED_ACTIVE
+  static uint32_t lastBlink = 0;
+  if (statesRunning) return;
+  uint32_t now = millis();
+  if (sending && now - lastBlink >= 2000) lastBlink = now;
+  digitalWrite(PIN_LED, sending && now - lastBlink < 100 ? LOW : HIGH);
+#endif
 }
 
 // ---- mic ------------------------------------------------------------------
@@ -310,7 +324,7 @@ void streamPump() {
   }
   if (!streamClient.connected()) {
     mark(PIN_MARK_UP, LOW);
-    if (!streamConnect()) { delay(20); return; }
+    if (!streamConnect()) { heartbeat(false); delay(20); return; }
   }
   // Send whatever is buffered, up to 8 frames per write: one small packet per frame couldn't
   // drain the buffer after a hiccup (it sat 80-90% full and dropped audio).
@@ -336,6 +350,7 @@ void streamPump() {
     } else delay(2);
   }
   framesSent += frames;
+  heartbeat(frames > 0 && streamClient.connected());
   if (streamClient.connected() && (healthDue || millis() - lastHealth > 60000)) streamHealth();
   if (millis() - lastStatus > 60000) {
     lastStatus = millis();
@@ -390,6 +405,10 @@ void setup() {
   bool runStates = prefs.getBool("states", false);
   prefs.end();
   if (runStates) statesRun();  // doesn't return
+#ifdef PIN_LED_ACTIVE
+  pinMode(PIN_LED, OUTPUT);
+  digitalWrite(PIN_LED, HIGH);
+#endif
   if (!micBegin()) Serial.println("! mic (I2S) failed to start");
   if (wifiUp()) syncClock();
   Serial.println("commands: l = level meter (when stopped), c = start or stop streaming, i = info, p = power states next");
